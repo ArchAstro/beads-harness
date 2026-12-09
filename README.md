@@ -1,10 +1,11 @@
 # beads-harness
 
 A harness for building one project with several AI agent workers at the same
-time, in one checkout, with [beads](https://github.com/gastownhall/beads)
-(`bd`) holding the work graph. The orchestrator agent starts one worker per
-ready bead, verifies each bead when it closes, commits it, and starts the next
-wave.
+time, with [beads](https://github.com/gastownhall/beads) (`bd`) holding the
+work graph. The orchestrator agent starts one worker per ready bead, lands
+each bead when it closes (its proof re-run, then a commit, a push, or a pull
+request, as you configure), and starts what that made ready. In continuous
+mode it also files its own next beads until a goal is met.
 
 It comes from building a Go service and a React app with 26 beads in about
 eight waves. What made the results reliable was not the queue: it was specs
@@ -31,30 +32,35 @@ step after it.
 
 In your project, ask your agent, one step at a time:
 
-1. "Set up the beads harness here." (`beads-harness-bootstrap`: copies
-   `harness/`, runs `bd init`, removes its side effects, checks the scripts.)
+1. "Set up the beads harness here." (`beads-harness-bootstrap`: installs
+   `harness/`, runs `bd init`, removes its side effects, checks the setup.)
 2. "Bead out <the goal or design doc>." (`beads-harness-plan`: settles the
    decisions that cross beads, writes `harness/CONTRACTS.md` and one spec per
    bead in `harness/beads/`, resolves dependencies, seeds the graph.)
 3. "Run the harness." (`beads-harness-run`: starts a worker per ready bead,
-   verifies and commits each one as it closes, and keeps going until no bead
-   is open.)
+   lands each one as it closes, keeps going until none is open, then ships.)
 4. "Bead out the gaps." (`beads-harness-follow-ups`, when the run leaves
    loose ends.)
+5. "Keep going on your own until the goal is met." (`beads-harness-loop`:
+   a goal, measures, and a budget; the orchestrator files its own beads.)
 
 ## How a run works
 
 ```text
-plan                     run (repeats until no bead is open)
+plan                     run (repeats until nothing is open)
 ----                     -----------------------------------
-decisions settled        harness/status ── ready beads
-CONTRACTS.md                  │
-01-interfaces  ──┐            ├── worker per bead, in parallel (worker.md)
-02-skeleton      ├─ seed      │        claim, build in Owns: paths, prove, close
+decisions settled        bh status ── ready beads
+config.toml (landing)         │
+CONTRACTS.md                  ├── bh start NAME -> a worker per bead, in parallel
+01-interfaces  ──┐            │        claim, build in Owns: paths, prove, close
+02-skeleton      ├─ bh seed   │        with a report that ends in "Left: ..."
 NN-components    │            │
-NN-integration ──┘            └── on each close: verify
-                                     re-run the proof, check-ownership,
-                                     pass deviations on, commit-bead
+NN-integration ──┘            ├── on each close: bh land NAME
+                              │        ownership -> Verify: -> gates -> ratchet
+                              │        -> commit | merge | push | pull request
+                              │
+                              └── queue empty: bh scout -> bh file (continuous)
+                                               or bh ship (push, pull request)
 ```
 
 A bead spec is a markdown file:
@@ -63,49 +69,103 @@ A bead spec is a markdown file:
 # store: control plane on sqlite
 Owns: `internal/store/`
 Deps: 01-interfaces
+Verify: `go test -race ./internal/store/...`
 
 Implement the store interface from internal/api/store.go on ...
 
-Prove: `go test -race ./internal/store/...`, covering two writers creating
-the same slug (exactly one wins). Break the uniqueness check once and show
-the test fails.
+Prove: two writers creating the same slug (exactly one wins). Break the
+uniqueness check once and show the test fails.
 ```
 
-## Scripts
+## Where the work lands
+
+`harness/config.toml` decides, once, for the run, an epic, or one bead.
+
+| You want | Set |
+| --- | --- |
+| A commit per bead on the checked-out branch (default) | nothing |
+| Push after each bead | `[git] land = "push"` |
+| A feature branch, one pull request at the end | `[git] base = "feature/x"`, `land = "push"`, `pr = true`; then `bh ship` |
+| A pull request per bead | `[git] land = "pr"`, or `Land: pr` in one spec |
+| One epic on its own feature branch, pushed | `[epic.x] base = "feature/x"`, `land = "push"`; specs say `Epic: x` |
+| Each worker in its own worktree and branch | `[git] isolation = "worktree"` |
+
+A bead whose base is not the checked-out branch, or that lands as a pull
+request, gets its own worktree under `.worktrees/` automatically.
+`harness/bh config NAME` prints what a bead resolves to.
+
+## The self-filing loop
+
+With `[loop] continuous = true` the run does not end when the first plan
+does. Each time the queue runs dry, the orchestrator runs `bh scout`, which
+prints `GOAL.md`, the measures against their targets, and what landed beads
+left behind, and files the next beads with `bh file`. It stops when the
+goal's "Done when" holds, when the budget (`max_filed`) is spent, or when
+only your answers are missing.
+
+```toml
+[loop]
+continuous = true
+max_filed = 30
+
+[measure.conformance]
+cmd = "make -s conformance-rate"   # last output line ends in a number
+better = "up"
+target = 97
+ratchet = true                     # bh land refuses a bead that lowers it
+```
+
+## Commands
+
+`harness/bh --help` lists them all.
 
 | Command | What |
 | --- | --- |
-| `harness/seed` | Create beads from `harness/beads/*.md`. Run it again after adding specs; it adds only new ones. |
-| `harness/status` | Ready, in-progress, and blocked beads. |
-| `harness/check-ownership NAME` | Files changed outside the bead's `Owns:` paths (exit 1 if any). |
-| `harness/commit-bead NAME` | Commit only the bead's paths, with its close reason as the message. |
+| `bh status` | To land, ready, in progress, waiting for you. |
+| `bh start NAME` | Prepare the bead's workdir, print its worker prompt. |
+| `bh land NAME` | Verify, then commit, merge, push or open a pull request. Safe to run again. |
+| `bh block NAME --note Q` | Park a bead on a question; the rest keeps going. |
+| `bh seed` | Create beads from the specs; adds new specs and dependencies. |
+| `bh file NAME ...` | Write a spec and seed it (follow-ups, self-filed work). |
+| `bh scout` | What to file next. |
+| `bh measure [--record]` | Run the measures. |
+| `bh ship [--epic E]` | Push the base branch and open its pull request. |
+| `bh config [NAME]`, `bh doctor`, `bh journal` | Settings, checks, the run's log. |
 
 Requirements: [beads](https://github.com/gastownhall/beads) (`bd`), git,
-Python 3, and an agent that can run subagents in parallel (Claude Code).
+Python 3.9 or later, `gh` for pull requests, and an agent that can run
+subagents in parallel (Claude Code).
 
 ## Contents
 
 | Path | What |
 | --- | --- |
-| `harness/` | Copy into a project: scripts (`seed`, `status`, `check-ownership`, `commit-bead`), `CONTRACTS.md` and `worker.md` templates, bead spec templates. |
+| `harness/` | Goes into a project (`./install.sh project DIR`): `bh`, `config.toml`, `CONTRACTS.md`, `GOAL.md`, `worker.md`, spec templates. |
 | `skills/beads-harness` | Start here: install on a machine, which skill to use when, the commands. |
 | `skills/beads-harness-bootstrap` | Set up a project. |
-| `skills/beads-harness-plan` | Decisions, contracts, interface and skeleton beads, specs with proof, seeding. |
-| `skills/beads-harness-run` | The orchestrator loop. |
+| `skills/beads-harness-plan` | Decisions, landing, contracts, specs with proof, seeding. |
+| `skills/beads-harness-run` | The orchestrator loop, resuming, shipping. |
 | `skills/beads-harness-worker` | The protocol for one worker. |
-| `skills/beads-harness-verify` | Check and commit a closed bead. |
+| `skills/beads-harness-verify` | Check and land a closed bead. |
 | `skills/beads-harness-follow-ups` | Turn gaps into beads or quick fixes. |
+| `skills/beads-harness-loop` | Continuous mode: goal, measures, self-filed beads. |
 
 ## Lessons built in
 
 - Seams as code: wave 1 writes compiling interfaces, so contracts cannot
   drift the way prose does.
 - A walking skeleton in wave 1, so integration gaps show up early.
-- Disjoint ownership, checked by `check-ownership`, and one commit per bead.
+- Disjoint ownership, checked by `bh doctor` and `bh land`, and one commit per bead.
 - Shared manifests and schemas belong to the orchestrator; dependencies are
   resolved before the wave that needs them.
 - Product decisions that cross beads are settled before wave 1.
-- Every bead's proof is re-run by the orchestrator, not trusted.
+- Every bead's proof is re-run by `bh land`, not trusted, and a bead counts
+  for its dependents only after it lands.
+- Landing is one command that stops at the first failure; nobody chains
+  commit, merge and push by hand.
+- A journal carries decisions between sessions, so a stopped run resumes.
+- Work that beads leave behind, and measures short of their target, become
+  the next beads.
 
 ## License
 

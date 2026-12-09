@@ -1,6 +1,7 @@
 # interfaces: compiling seams for every bead
 Owns: `<path to shared interfaces and stub packages>`
-Deps:
+Deps: none
+Verify: `<the build command>`
 
 Write every cross-bead API in `CONTRACTS.md` as compiling code: types,
 interfaces, constructors that return "not implemented", and the error values.

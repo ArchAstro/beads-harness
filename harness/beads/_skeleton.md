@@ -1,6 +1,7 @@
 # skeleton: the thinnest path through every layer
 Owns: `<entrypoint>/`, `<demo or e2e test>/`
 Deps: <NN-interfaces>
+Verify: `<the end-to-end test command>`
 
 One request from the UI (or client) to the deepest store and back, with
 every layer present even if it does one thing: <the layers>. Wire it in the

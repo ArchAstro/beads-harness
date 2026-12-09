@@ -1,59 +1,104 @@
 ---
 name: beads-harness-run
-description: Use when you orchestrate a seeded beads harness ("run the harness", "start the waves", "keep the workers going", "build it with beads"). Starts one worker per ready bead in parallel, verifies and commits each bead as it closes, keeps CONTRACTS.md and running workers in step when a seam changes, and repeats until no bead is open. Needs beads-harness-plan to have seeded the graph.
+description: Use when you orchestrate a seeded beads harness ("run the harness", "start the waves", "keep the workers going", "build it with beads", "where are we?", "continue"). Starts one worker per ready bead in parallel with `harness/bh start`, lands each bead with `harness/bh land` as it closes (verify, then commit, push or pull request as configured), keeps CONTRACTS.md and running workers in step when a seam changes, resumes a run after a stop, and ships at the end. Needs beads-harness-plan to have seeded the graph.
 ---
 
 # Run the harness
 
 You are the orchestrator. You do not build components; you start workers,
-check their work, fix seams, and commit.
+land their work, fix seams, and keep the run moving.
+
+If `harness/bh` is missing, the project has an older harness: update it with
+`"$(dirname "$(readlink ~/.claude/skills/beads-harness)")/../install.sh" project .`
+
+## Start of every session
+
+1. `harness/bh status` and `harness/bh journal 30`. The journal says what
+   earlier sessions landed and decided.
+2. A bead listed as in progress with no live worker was cut off (network,
+   usage limit, restart). Start it again: `harness/bh start NAME` prints the
+   same prompt, and the worker continues from what is on disk.
+3. Before the first wave of a run: `harness/bh doctor`, and tell the person
+   in one line where beads will land (`harness/bh config NAME` for one of
+   them). If they have not said how to ship (push, one pull request, a pull
+   request per bead), ask once now and write the answer in
+   `harness/config.toml` (`beads-harness` skill, section 4, has the line for
+   each answer). Do not ask again. When they change their mind mid-run
+   ("make it one PR", "push to main"), edit the config the same way; beads
+   already landed stay where they are, and `harness/bh ship` handles the
+   branch.
 
 ## The loop
 
-1. `harness/status`. Every ready bead gets a worker now, in one message, in
-   parallel.
-2. Worker prompt: `harness/worker.md` with `{{BEAD_ID}}` and `{{BEAD_NAME}}`
-   filled in, plus a short "key facts" paragraph: the deviations named in the
-   close reasons of the beads it depends on, and anything learned since the
-   spec was written. Do not make the worker discover them.
-3. Workers run in the background. Do not poll them. When one reports, run
-   `beads-harness-verify` on its bead.
-4. After each verified bead, `harness/status` again and start whatever became
-   ready. Do not wait for the whole wave.
-5. Tell the person after each wave what closed, what you re-ran, and what
-   started. One short table.
+1. `harness/bh status`. For every ready bead, `harness/bh start NAME`, then
+   start a worker with exactly that output as its prompt, plus a short "key
+   facts" paragraph: the deviations in the close reasons of its dependencies
+   and anything learned since the spec was written. All ready beads in one
+   message, in parallel.
+2. Workers run in the background. Do not poll them.
+3. When a worker reports: `beads-harness-verify` on its bead, which ends in
+   `harness/bh land NAME`. A bead counts for its dependents only when it has
+   landed, so land promptly.
+4. After each landing, start what it made ready. Do not wait for the wave.
+5. After each wave, tell the person: the first line of `harness/bh status`,
+   then one short table of what landed, what you re-ran, what started, and
+   any question waiting for them.
+
+Never commit, merge, or push a bead by hand, and never chain those steps in
+one shell line: `harness/bh land` stops at the first failure and is safe to
+run again.
+
+## Keep moving
+
+- A worker's question for the person does not stop the run:
+  `harness/bh block NAME --note "<question, options, your recommendation>"`,
+  continue with every other bead, and ask at the next report. When they
+  answer: `harness/bh unblock NAME --note "<answer>"`.
+- A failed landing goes back to its worker with the output (`SendMessage`),
+  or `bd reopen <id>` and a new worker.
+- A merge conflict on landing: the message names the worktree. Have the
+  bead's worker merge the base there, re-run its proof, then land again.
+- When nothing is ready, in progress, or waiting to land: if
+  `config.toml` has `[loop] continuous = true`, use `beads-harness-loop`.
+  Otherwise go to Ending.
 
 ## When a seam changes
 
-Workers change seams: a name already taken, a field a protocol lacks, a
-response shape nobody wrote down. When a report or note names one:
+Workers change seams: a name already taken, a field a protocol lacks. When a
+report or note names one:
 
-1. Decide the seam. Update `CONTRACTS.md` (and the interface code if it is
-   yours) in the same minute.
-2. Send the change to every running worker it affects (`SendMessage` to the
-   worker) and add it as a note on beads that have not started
-   (`bd note <id> "..."`).
-3. If a closed bead must change, fix it yourself when the change is small,
-   with that package's tests. Otherwise open a follow-up bead.
+1. Decide it. Update `CONTRACTS.md` (and the interface code) at once.
+2. Send it to every running worker it affects (`SendMessage`) and add a note
+   to beads that have not started (`bd note "$(harness/bh id NAME)" "..."`).
+3. If a landed bead must change: fix it yourself when it is a few lines,
+   with that package's tests. Otherwise `harness/bh file` a follow-up.
 
 ## Shared files
 
 Only you edit dependency manifests, lockfiles, schemas, and generated code.
-When a worker asks for a dependency, add it at once, check the build, and
-tell that worker. Pin versions to what the target platform uses.
+When a worker asks for a dependency, add it, check the build, and tell the
+worker. When a bead needs a file another bead owns (a shared test, a stub),
+make the edit yourself or accept the worker's with
+`harness/bh land NAME --also PATH`.
 
 ## When the person changes the product mid-run
 
-Stop starting new beads that touch the concept. Make the change across the
-code yourself in one pass (schema, storage, service, API, tools, tests, demo)
-while running workers are told what changes and when. Update the plan
-documents and `CONTRACTS.md`. Then continue.
+Their ask becomes a bead like any other:
+`harness/bh file NAME --person --title ... --owns ... --verify ... --body -`.
+If it changes a concept running beads build on, first stop starting beads
+that touch it, make the change across the code yourself in one pass, update
+`CONTRACTS.md`, tell the running workers, then continue.
 
 ## Ending
 
-- All beads closed and verified, `harness/check` passes, the demo passes and
-  its negative control fails as expected.
-- Every process and browser you or a worker started is stopped. Check with
-  `ps` for servers, dev servers, and browser bridges.
-- Turn the open gaps from close reasons into beads with
-  `beads-harness-follow-ups`, or list them for the person.
+1. Every bead landed; `harness/check` (or the gates) passes; the demo passes
+   and its negative control fails as expected.
+2. Every process and browser you or a worker started is stopped. Check with
+   `ps`; stop by PID.
+3. `harness/bh scout`: turn what beads left behind into beads or fixes
+   (`beads-harness-follow-ups`), or list it for the person.
+4. `harness/bh ship` (or `--epic NAME`): pushes the base branch and, when
+   `pr = true`, opens the pull request. Then watch its checks
+   (`gh pr checks <url> --watch`) and fix failures until they pass: the run
+   is not done while CI is red. `harness/bh cleanup` removes finished
+   worktrees.
