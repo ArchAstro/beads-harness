@@ -98,7 +98,8 @@ that touch it, make the change across the code yourself in one pass, update
 3. `harness/bh scout`: turn what beads left behind into beads or fixes
    (`beads-harness-follow-ups`), or list it for the person.
 4. `harness/bh ship` (or `--epic NAME`): pushes the base branch and, when
-   `pr = true`, opens the pull request. Then watch its checks
+   `pr = true`, opens the pull request. With `land = "pr"` it pushes
+   nothing and lists each bead's pull request with its state. Then watch the checks
    (`gh pr checks <url> --watch`) and fix failures until they pass: the run
    is not done while CI is red. `harness/bh cleanup` removes finished
    worktrees.

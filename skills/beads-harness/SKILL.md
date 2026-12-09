@@ -199,15 +199,15 @@ Run `source harness/env.sh` first in every shell.
 | Command | What |
 | --- | --- |
 | `harness/bh status` | What to land, what is ready, in progress, waiting for the person. |
-| `harness/bh start NAME` | Prepare the bead's workdir and print its worker prompt. |
+| `harness/bh start NAME` | Prepare the bead's workdir and print its worker prompt. A new worktree starts from the base fast-forwarded to the remote, plus the branch of each dependency whose pull request is still open. |
 | `harness/bh land NAME` | Ownership, `Verify:` commands, gates; then commit, merge, push or pull request. |
 | `harness/bh block NAME --note Q` | Park a bead on a question for the person (`unblock` to resume). |
 | `harness/bh seed` | Create beads from `harness/beads/*.md`. Adds new specs and new dependencies. |
 | `harness/bh file NAME ...` | Write a new spec and seed it. |
 | `harness/bh scout` | What to file next: goal, measures, what beads left behind, budget. |
-| `harness/bh ship` | Push the base branch and open its pull request. |
+| `harness/bh ship` | Push the base branch and open its pull request. When every bead went out as its own pull request (`land = "pr"`), it lists them with their state instead and pushes nothing. |
 | `harness/bh config [NAME]` | Settings in effect; for one bead: its branch, landing, workdir. |
-| `harness/bh doctor` | Check the setup and the specs. |
+| `harness/bh doctor` | Check the setup and the specs. Also notes when the project's `harness/bh` is behind the installed one (`~/.beads-harness/install.sh project .` updates it). |
 | `harness/bh journal [N]` | The run's log. |
 | `bd show "$(harness/bh id NAME)"` | A bead's spec, notes, and close reason. |
 | `bd note ID "..."` | Leave a note on a bead (a blocker, a seam change). |

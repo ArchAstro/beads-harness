@@ -7,17 +7,26 @@
 #                                config, contracts, goal, env, worker prompt and
 #                                specs are kept
 # On its own it clones the repo into $BEADS_HARNESS_HOME (default
-# ~/.beads-harness) first. Safe to run again; it also updates that clone.
+# ~/.beads-harness) first. Safe to run again: piped, or run from that clone,
+# it pulls the clone first. From any other clone it installs that clone as is.
 set -eu
 repo=https://github.com/ArchAstro/beads-harness
 here=$(cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
+home=${BEADS_HARNESS_HOME:-$HOME/.beads-harness}
 if [ ! -f "$here/skills/beads-harness/SKILL.md" ]; then
-  here=${BEADS_HARNESS_HOME:-$HOME/.beads-harness}
+  here=$home
   if [ -d "$here/.git" ]; then
     git -C "$here" pull --ff-only
   else
     git clone "$repo" "$here"
   fi
+elif [ "$(cd "$here" && pwd -P)" = "$(cd "$home" 2>/dev/null && pwd -P)" ] && [ -d "$here/.git" ] && [ -z "${BEADS_HARNESS_UPDATED:-}" ]; then
+  # Run from the installed clone: update it, then run the updated installer.
+  # Any other clone (a development checkout) is used as it is.
+  if git -C "$here" pull --ff-only; then
+    BEADS_HARNESS_UPDATED=1 exec sh "$here/install.sh" "$@"
+  fi
+  echo "warning: could not update $here; installing what is there" >&2
 fi
 if [ "${1:-}" = project ]; then
   dest=${2:-.}/harness
