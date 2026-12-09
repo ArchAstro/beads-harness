@@ -29,8 +29,10 @@ Each bead owns the paths in its `Owns:` line. Edit only those. Read anything.
 - <Language skills to load, test command, lint command.>
 - Tests prove behavior that matters (conflicts, limits, authorization), not
   every getter. Hand-written fakes, no mocking libraries.
-- Do not commit, push, add dependencies, or run commands that rewrite shared
-  manifests. Ask in a bead note.
+- Do not push, add dependencies, or run commands that rewrite shared
+  manifests. Ask in a bead note. Your worker prompt says whether you commit.
+- Never write outside the repository (nothing under the home directory).
+  Stop only processes you started, by PID.
 - Never put secrets, tokens, or personal data in code, tests, logs, or beads.
 
 ## Package APIs (the seams)

@@ -1,0 +1,53 @@
+# Settings for this harness. `harness/bh config` prints what is in effect;
+# `harness/bh config NAME` prints what one bead resolves to.
+# Order: [git] here, then the bead's [epic.<name>], then the spec's own headers
+# (Base:, Land:, Isolation:).
+
+project = ""            # name in worker prompts and status. "" = the directory name
+label = "harness"       # bd label of this harness's beads
+beads_dir = ""          # set (for example ".beads") when this checkout is a git
+                        # worktree that needs its own beads database
+
+[git]
+base = ""               # branch beads work against. "" = the branch checked out now
+land = "commit"         # what landing a verified bead does:
+                        #   commit  commit it on the base branch
+                        #   push    commit it on the base branch and push
+                        #   pr      push the bead's own branch and open a pull request against base
+isolation = "auto"      # shared    all workers in this checkout, disjoint paths
+                        # worktree  each bead in its own worktree and branch
+                        # auto      shared when base is checked out here and land is not pr
+remote = "origin"
+branch = "bead/{name}"  # a bead's branch in a worktree ({name}, {epic})
+worktrees = ".worktrees"
+trailer = ""            # last line of each commit, e.g. "Co-Authored-By: ..."
+pr = false              # `bh ship` opens one pull request from base into `into`
+into = ""               # "" = the remote's default branch
+draft = false
+
+[gates]
+# Commands that must pass on the base branch before any bead lands (the whole
+# build and its tests). They run in a shell that sourced env.sh.
+check = []
+
+[loop]
+continuous = false      # true: when the queue is empty, scout and file the next beads
+goal = "GOAL.md"        # what the run is for and when it is done
+max_filed = 20          # self-filed beads allowed before stopping to report
+max_open = 12           # open beads allowed at once
+
+# A measure is a command whose last output line ends in a number. `bh scout`
+# shows them; with ratchet = true, `bh land` refuses a bead that makes it worse.
+# [measure.tests]
+# cmd = "make count-passing"
+# better = "up"         # or "down"
+# target = 500          # optional: the goal is met at this value
+# ratchet = true
+
+# An epic: beads whose spec says `Epic: checkout` use these instead of [git].
+# [epic.checkout]
+# base = "feature/checkout"   # created from `from` when it does not exist
+# from = "main"
+# land = "push"               # every bead lands on the feature branch and is pushed
+# pr = true                   # `bh ship --epic checkout` opens feature/checkout -> into
+# into = "main"

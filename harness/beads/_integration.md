@@ -1,6 +1,7 @@
 # integration: wire everything, end-to-end demo with a negative control
 Owns: `<entrypoint>/`, `<demo>/`, `scripts/`, `harness/check`
 Deps: <every other bead>
+Verify: `harness/check`
 
 Wire every package into the entrypoint. Extend the end-to-end demo to drive
 each user journey through the real client and exit non-zero on failure.

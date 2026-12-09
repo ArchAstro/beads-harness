@@ -1,6 +1,6 @@
 ---
 name: beads-harness-plan
-description: Use after beads-harness-bootstrap, when you turn a design or a goal into a bead graph for parallel workers ("bead this out", "split this into beads", "plan the waves", "write the bead specs"). Settles the product decisions, writes CONTRACTS.md, the interface and walking-skeleton beads, one spec per unit of work with ownership and proof, resolves shared dependencies, and seeds the graph.
+description: Use after beads-harness-bootstrap, when you turn a design or a goal into a bead graph for parallel workers ("bead this out", "split this into beads", "plan the waves", "write the bead specs"). Settles the product decisions and where the work lands (base branch, push or pull request, epics on feature branches, in harness/config.toml), writes CONTRACTS.md, the interface and walking-skeleton beads, one spec per unit of work with ownership and proof, resolves shared dependencies, and seeds the graph.
 ---
 
 # Plan the bead graph
@@ -16,7 +16,28 @@ API style, the auth model). Ask the person to settle each before wave 1.
 A decision changed after several beads built on it is a refactor across all
 of them.
 
-## 2. Write `harness/CONTRACTS.md`
+## 2. Settle where the work lands
+
+Ask the person once, then write it in `harness/config.toml`. The
+`beads-harness` skill, section 4, maps what they say to the exact lines and
+lists every key; check the result with `harness/bh config NAME`:
+
+- the branch beads work against (`[git] base`; a feature branch is created
+  on first use);
+- what landing does: commit only, push after each bead, or a pull request
+  per bead (`land`);
+- how the run ships: nothing more, or one pull request from the base branch
+  (`pr = true`, `into`);
+- whether part of the work is an epic on its own feature branch
+  (`[epic.<name>]`, and `Epic: <name>` in those specs);
+- whole-build commands that must pass before any bead lands
+  (`[gates] check`), and the commit trailer the project uses.
+
+Use `isolation = "worktree"` when workers would fight over one checkout:
+a build directory with a lock, generated files, tests that need a clean
+tree. Then every bead gets its own worktree and branch.
+
+## 3. Write `harness/CONTRACTS.md`
 
 Fill the template:
 
@@ -30,7 +51,7 @@ Fill the template:
   layout, so two beads agree without talking.
 - **Local machine rules**: the hazards from bootstrap.
 
-## 3. Write the specs
+## 4. Write the specs
 
 One file per bead in `harness/beads/NN-name.md`, from the templates. Number
 them so every dependency sorts before the beads that need it.
@@ -43,7 +64,11 @@ them so every dependency sorts before the beads that need it.
 3. One bead per component. Each spec has:
    - `Owns:` disjoint from every other bead that can run at the same time.
      Shared files go to the orchestrator.
-   - `Deps:` only real dependencies. Fewer dependencies mean wider waves.
+   - `Deps:` only real dependencies (`none` when there are none). Fewer
+     dependencies mean wider waves.
+   - `Verify:` the exact command that proves it, one per line. `bh land`
+     re-runs these, so they must exit non-zero on failure and run from the
+     repo root.
    - What to build, with pointers to the code to port or copy ("port
      `x/y.go`"), the exact names it exports, and its limits and error codes.
    - **Prove:** the exact commands, the hard cases (concurrency, conflicts,
@@ -58,21 +83,28 @@ them so every dependency sorts before the beads that need it.
 Size: a bead is one worker's focused session, one package or one UI area.
 Split a bead that owns more than two packages or more than one layer.
 
-## 4. Resolve shared dependencies first
+## 5. Resolve shared dependencies first
 
 Add every dependency the specs name to the manifests now, install
 frontend packages, generate schema code, and check the repo builds. A worker
 blocked on a missing lockfile entry waits for you.
 
-## 5. Preflight the risky libraries
+## 6. Preflight the risky libraries
 
 For each library or service the design depends on, write a tiny test that
 proves it works in this environment (for example: the storage library
 against the local fake). A wrong assumption here fails every worker at once.
 
-## 6. Seed
+## 7. Seed
 
-`harness/seed`, then `harness/status`. Wave 1 should be several beads wide.
-Commit the specs, `CONTRACTS.md`, and `harness/ids.json`.
+`harness/bh doctor` (fix every PROBLEM: overlapping `Owns:`, unknown
+dependencies, a bead that waits for one landing on another branch), then
+`harness/bh seed` and `harness/bh status`. Wave 1 should be several beads
+wide. Spec files can be in any order; dependencies added to a spec later
+are picked up by running `seed` again. Commit the specs, `config.toml`,
+`CONTRACTS.md`, and `harness/ids.json`.
+
+If the run should keep going past this plan on its own, set up
+`beads-harness-loop` now (goal, measures, budget).
 
 Next: `beads-harness-run`.
