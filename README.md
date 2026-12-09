@@ -21,8 +21,11 @@ curl -fsSL https://raw.githubusercontent.com/ArchAstro/beads-harness/main/instal
 
 This clones the repo into `~/.beads-harness` (set `BEADS_HARNESS_HOME` to
 change it), installs `bd` through Homebrew when it is missing, and links the
-skills into `~/.claude/skills`. Run it again to update. From a clone,
-`./install.sh` does the same with that clone.
+skills into `~/.claude/skills`. Run it again, or run
+`~/.beads-harness/install.sh`, to update: both pull that clone first. From any
+other clone, `./install.sh` installs that clone as it is. A project's copy
+updates with `~/.beads-harness/install.sh project .`; `harness/bh doctor` says
+when it is behind.
 
 Or give your agent `skills/beads-harness/SKILL.md` and ask it to install the
 harness: that skill bootstraps the machine and says which skill handles each
@@ -129,7 +132,7 @@ ratchet = true                     # bh land refuses a bead that lowers it
 | `bh file NAME ...` | Write a spec and seed it (follow-ups, self-filed work). |
 | `bh scout` | What to file next. |
 | `bh measure [--record]` | Run the measures. |
-| `bh ship [--epic E]` | Push the base branch and open its pull request. |
+| `bh ship [--epic E]` | Push the base branch and open its pull request; with `land = "pr"`, list the beads' pull requests. |
 | `bh config [NAME]`, `bh doctor`, `bh journal` | Settings, checks, the run's log. |
 
 Requirements: [beads](https://github.com/gastownhall/beads) (`bd`), git,

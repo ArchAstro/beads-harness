@@ -464,6 +464,39 @@ def ensure_branch(branch, remote, start):
         print(f"created branch {branch} from {start}", file=sys.stderr)
 
 
+def sync_base(s):
+    """Fast-forwards the local base to the remote's, so a bead starts from
+    merged pull requests and other people's pushes. Never rewrites anything."""
+    remote, base = s["remote"], s["base"]
+    if not git_ok("remote", "get-url", remote) or not git_ok("fetch", "-q", remote, base):
+        return
+    theirs = f"refs/remotes/{remote}/{base}"
+    if not git_ok("rev-parse", "--verify", "-q", theirs) or not git_ok("rev-parse", "--verify", "-q", f"refs/heads/{base}"):
+        return
+    if git_ok("merge-base", "--is-ancestor", theirs, base):
+        return
+    if not git_ok("merge-base", "--is-ancestor", base, theirs):
+        print(f"note: {base} and {remote}/{base} have diverged; starting from the local {base}", file=sys.stderr)
+        return
+    wd = checkout_of(base)
+    if wd is None:
+        git("branch", "-f", base, theirs)
+    elif not git_ok("merge", "--ff-only", "-q", theirs, cwd=wd):
+        print(f"note: could not fast-forward {base} in {wd} to {remote}/{base}; starting from the local {base}", file=sys.stderr)
+        return
+    print(f"updated {base} from {remote}", file=sys.stderr)
+
+
+def pr_of(r, name):
+    return (json.loads(bd("show", r.ids[name], "--json"))[0].get("metadata") or {}).get("pr", "")
+
+
+def pr_state(url):
+    if not url:
+        return ""
+    return run(["gh", "pr", "view", url, "--json", "state", "-q", ".state"], cwd=ROOT, check=False, env=ENV).stdout.strip()
+
+
 def exclude(pattern):
     info = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "info"
     info.mkdir(exist_ok=True)
@@ -488,19 +521,31 @@ def cmd_start(a):
     wd = s["workdir"]
     if s["isolation"] == "worktree":
         epic = CFG["epic"].get(spec.epic, {})
+        new = not git_ok("rev-parse", "--verify", "-q", f"refs/heads/{s['base']}")
         ensure_branch(s["base"], s["remote"], epic.get("from") or s["into"] or branch_of())
         if not wd.exists():
+            if not new:
+                sync_base(s)
             exclude("/" + s["worktrees"].strip("/") + "/")
             if git_ok("rev-parse", "--verify", "-q", f"refs/heads/{s['branch']}"):
                 git("worktree", "add", str(wd), s["branch"])
             else:
                 git("worktree", "add", "-b", s["branch"], str(wd), s["base"])
-            # A dependency that landed as a pull request is not in the base yet: stack on it.
+            # A dependency whose pull request is still open is not in the base yet: stack on it.
             for d in r.deps(a.name):
                 db = settings(r.spec(d))
-                if db["land"] == "pr" and not git_ok("merge-base", "--is-ancestor", db["branch"], "HEAD", cwd=wd):
-                    if git_ok("rev-parse", "--verify", "-q", f"refs/heads/{db['branch']}"):
-                        git("merge", "--no-edit", "-q", db["branch"], cwd=wd)
+                if db["land"] != "pr" or git_ok("merge-base", "--is-ancestor", db["branch"], "HEAD", cwd=wd):
+                    continue
+                if not git_ok("rev-parse", "--verify", "-q", f"refs/heads/{db['branch']}"):
+                    continue
+                if pr_state(pr_of(r, d)) == "MERGED":
+                    continue  # squash-merged: its code came in with the base
+                p = run(["git", "merge", "--no-edit", "-q", db["branch"]], cwd=wd, check=False, env=ENV)
+                if p.returncode:
+                    run(["git", "merge", "--abort"], cwd=wd, check=False, env=ENV)
+                    print(f"note: could not stack on {d} ({db['branch']}): merge it by hand in {wd}", file=sys.stderr)
+                else:
+                    print(f"stacked on {d} ({db['branch']}), whose pull request is not merged yet", file=sys.stderr)
     if state == "ready":
         journal(a.name, "started")
     rules = {
@@ -764,8 +809,8 @@ def cmd_land(a):
             if not a.no_verify and not ratchet(wd, name, a.accept):
                 sys.exit(1)
             push(s, s["branch"], wd)
-            stacked = [bd("show", r.ids[d], "--json") for d in r.deps(name) if settings(r.spec(d))["land"] == "pr"]
-            urls = [u for u in ((json.loads(x)[0].get("metadata") or {}).get("pr") for x in stacked) if u]
+            urls = [u for u in (pr_of(r, d) for d in r.deps(name) if settings(r.spec(d))["land"] == "pr")
+                    if u and pr_state(u) != "MERGED"]
             body = f"{reason}\n\nBead {issue['id']} ({name})." + ("\n\nStacked on: " + ", ".join(urls) if urls else "")
             url = open_pr(s["branch"], s["base"], issue["title"], body, s["draft"], wd)
             bd("update", issue["id"], "--set-metadata", f"pr={url}")
@@ -826,8 +871,22 @@ def cmd_ship(a):
     if open_ and not a.force:
         die(f"not landed yet: {', '.join(open_)} (--force ships what has landed)")
     cwd = checkout_of(base) or ROOT
+    prs = [n for n in scope if r.landed(n) and settings(r.spec(n))["land"] == "pr"]
+    if prs:
+        print("pull requests:")
+        for n in prs:
+            url = pr_of(r, n)
+            print(f"  {n}  {pr_state(url) or 'unknown'}  {url}")
+    if len(prs) == len(scope) and scope and not s["pr"]:
+        # Every bead went out as its own pull request: nothing was committed on the base to push.
+        dirty = git("status", "--porcelain", "--", REL)
+        if dirty:
+            print(f"{REL}/ has uncommitted run state (journal, ids); it is not in any pull request.")
+        journal(a.epic or "run", "shipped", f"{len(prs)} pull requests")
+        return
     push(s, base, cwd)
     if not s["pr"]:
+        journal(a.epic or "run", "shipped", f"pushed {base}")
         return
     into = s["into"] or git("symbolic-ref", "--short", f"refs/remotes/{s['remote']}/HEAD", check=False).split("/", 1)[-1] or "main"
     if into == base:
@@ -975,6 +1034,11 @@ def cmd_doctor(a):
             both = [o for o in sp[x].owns if sp[y].owned(o)] + [o for o in sp[y].owns if sp[x].owned(o)]
             if both:
                 problems.append(f"{x} and {y} can run at the same time and both own {both[0]}")
+    home = pathlib.Path(os.environ.get("BEADS_HARNESS_HOME") or pathlib.Path.home() / ".beads-harness")
+    newest = home / "harness" / "bh"
+    if newest.exists() and newest.resolve() != pathlib.Path(__file__).resolve() \
+            and newest.read_bytes() != pathlib.Path(__file__).read_bytes():
+        notes.append(f"{REL}/bh differs from the installed one; update with: {home}/install.sh project {ROOT}")
     for n in notes:
         print(f"note: {n}")
     for p in problems:
@@ -995,8 +1059,7 @@ def cmd_cleanup(a):
         if s["isolation"] != "worktree" or not s["workdir"].exists() or not r.landed(n):
             continue
         if s["land"] == "pr":
-            url = (json.loads(bd("show", r.ids[n], "--json"))[0].get("metadata") or {}).get("pr", "")
-            state = run(["gh", "pr", "view", url, "--json", "state", "-q", ".state"], cwd=ROOT, check=False, env=ENV).stdout.strip()
+            state = pr_state(pr_of(r, n))
             if state not in ("MERGED", "CLOSED"):
                 print(f"kept {n}: its pull request is {state or 'unknown'}"); continue
         git("worktree", "remove", "--force", str(s["workdir"]))
