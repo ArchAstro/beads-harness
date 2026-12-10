@@ -47,7 +47,7 @@ DEFAULTS = {
     "git": {
         "base": "", "land": "commit", "isolation": "auto", "remote": "origin",
         "branch": "bead/{name}", "worktrees": ".worktrees", "trailer": "",
-        "pr": False, "into": "", "draft": False,
+        "pr": False, "into": "", "draft": False, "after": "land",
     },
     "gates": {"check": []},
     "loop": {"continuous": False, "goal": "GOAL.md", "max_filed": 20, "max_open": 12},
@@ -216,6 +216,7 @@ class Run:
         issues = json.loads(bd("list", "--all", "--json", "--limit", "0") or "[]")
         self.issues = {i["id"]: i for i in issues}
         self.names = {v: k for k, v in self.ids.items()}
+        self._prs = {}
 
     def issue(self, name):
         if name not in self.ids:
@@ -235,6 +236,36 @@ class Run:
     def landed(self, name):
         return "landed" in self.labels(name)
 
+    def pr(self, name):
+        """The pull request a bead landed as, and its state (cached per run)."""
+        if name not in self._prs:
+            url = ((self.issue(name).get("metadata") or {}).get("pr") or "") or pr_of(self, name)
+            self._prs[name] = (url, pr_state(url))
+        return self._prs[name]
+
+    def done_for(self, name, dep):
+        """Whether `dep` counts as done for `name`. A bead counts once it has
+        landed; with after = "merge", one that landed as a pull request counts
+        only once that pull request has merged."""
+        if not self.landed(dep):
+            return False
+        if settings(self.spec(name))["after"] != "merge" or settings(self.spec(dep))["land"] != "pr":
+            return True
+        return self.pr(dep)[1] == "MERGED"
+
+    def waiting_for(self, name):
+        """The dependencies `name` still waits for, each with why."""
+        out = []
+        for d in self.deps(name):
+            if self.done_for(name, d):
+                continue
+            if self.landed(d):
+                url, state = self.pr(d)
+                out.append(f"{d} (pull request {state.lower() or 'not found'}, waits for its merge: {url or '?'})")
+            else:
+                out.append(d)
+        return out
+
     def deps(self, name):
         """Names of the beads this one waits for (from the database, so deps
         added with `bd dep add` count)."""
@@ -252,8 +283,7 @@ class Run:
             return "needs-you"
         if i["status"] == "in_progress":
             return "in-progress"
-        waiting = [d for d in self.deps(name) if not self.landed(d)]
-        return "waiting" if waiting else "ready"
+        return "waiting" if self.waiting_for(name) else "ready"
 
 
 def branch_of(cwd=None):
@@ -265,13 +295,15 @@ def settings(spec):
     s = dict(CFG["git"])
     epic = CFG["epic"].get(spec.epic, {}) if spec.epic else {}
     s.update({k: v for k, v in epic.items() if k in s})
-    for key in ("base", "land", "isolation"):
+    for key in ("base", "land", "isolation", "after"):
         if spec.one(key):
             s[key] = spec.one(key)
     here = branch_of()
     s["base"] = s["base"] or here
     if s["land"] not in ("commit", "push", "pr"):
         die(f"{spec.name}: land must be commit, push or pr, not {s['land']!r}")
+    if s["after"] not in ("land", "merge"):
+        die(f"{spec.name}: after must be land or merge, not {s['after']!r}")
     if s["isolation"] not in ("auto", "shared", "worktree"):
         die(f"{spec.name}: isolation must be auto, shared or worktree, not {s['isolation']!r}")
     if s["isolation"] == "auto":
@@ -430,7 +462,7 @@ def cmd_status(a=None):
         for n in groups[key]:
             extra = ""
             if key == "waiting":
-                extra = "  <- " + ", ".join(d for d in r.deps(n) if not r.landed(d))
+                extra = "  <- " + ", ".join(r.waiting_for(n))
             if key == "needs-you":
                 notes = (r.issue(n).get("notes") or "").strip().splitlines()
                 extra = "  ? " + (notes[-1] if notes else "")
@@ -443,7 +475,10 @@ def cmd_status(a=None):
     section("waiting", "waiting")
     active = count("to-land") + count("ready") + count("in-progress")
     if total and not active:
-        if count("waiting") or count("needs-you"):
+        merges = [n for n in groups.get("waiting", []) if any("waits for its merge" in w for w in r.waiting_for(n))]
+        if merges:
+            print("\nnothing can start until the pull requests above merge.")
+        elif count("waiting") or count("needs-you"):
             print("\nnothing can move without the person's answers.")
         elif CFG["loop"]["continuous"]:
             print(f"\nthe queue is empty and the loop is continuous: {REL}/bh scout")
@@ -466,25 +501,29 @@ def ensure_branch(branch, remote, start):
 
 def sync_base(s):
     """Fast-forwards the local base to the remote's, so a bead starts from
-    merged pull requests and other people's pushes. Never rewrites anything."""
+    merged pull requests and other people's pushes. Never rewrites anything.
+    Returns what a new bead branch starts from: the base, or the remote's
+    base when the local one is behind and cannot be moved (it is checked
+    out elsewhere with changes in the way)."""
     remote, base = s["remote"], s["base"]
     if not git_ok("remote", "get-url", remote) or not git_ok("fetch", "-q", remote, base):
-        return
+        return base
     theirs = f"refs/remotes/{remote}/{base}"
     if not git_ok("rev-parse", "--verify", "-q", theirs) or not git_ok("rev-parse", "--verify", "-q", f"refs/heads/{base}"):
-        return
+        return base
     if git_ok("merge-base", "--is-ancestor", theirs, base):
-        return
+        return base
     if not git_ok("merge-base", "--is-ancestor", base, theirs):
         print(f"note: {base} and {remote}/{base} have diverged; starting from the local {base}", file=sys.stderr)
-        return
+        return base
     wd = checkout_of(base)
     if wd is None:
         git("branch", "-f", base, theirs)
     elif not git_ok("merge", "--ff-only", "-q", theirs, cwd=wd):
-        print(f"note: could not fast-forward {base} in {wd} to {remote}/{base}; starting from the local {base}", file=sys.stderr)
-        return
+        print(f"note: could not fast-forward {base} in {wd}; starting from {remote}/{base}", file=sys.stderr)
+        return theirs
     print(f"updated {base} from {remote}", file=sys.stderr)
+    return base
 
 
 def pr_of(r, name):
@@ -513,8 +552,8 @@ def cmd_start(a):
     if state in ("landed", "to-land"):
         die(f"{a.name} is closed")
     if state == "waiting":
-        die(f"{a.name} waits for: " + ", ".join(d for d in r.deps(a.name) if not r.landed(d))
-            + " (closed beads count once they are landed)")
+        die(f"{a.name} waits for: " + ", ".join(r.waiting_for(a.name))
+            + " (closed beads count once they are landed; with after = \"merge\", once their pull request merges)")
     if state == "needs-you":
         die(f"{a.name} waits for the person; `{REL}/bh unblock {a.name} --note ANSWER` first")
     s = settings(spec)
@@ -524,13 +563,12 @@ def cmd_start(a):
         new = not git_ok("rev-parse", "--verify", "-q", f"refs/heads/{s['base']}")
         ensure_branch(s["base"], s["remote"], epic.get("from") or s["into"] or branch_of())
         if not wd.exists():
-            if not new:
-                sync_base(s)
+            start = s["base"] if new else sync_base(s)
             exclude("/" + s["worktrees"].strip("/") + "/")
             if git_ok("rev-parse", "--verify", "-q", f"refs/heads/{s['branch']}"):
                 git("worktree", "add", str(wd), s["branch"])
             else:
-                git("worktree", "add", "-b", s["branch"], str(wd), s["base"])
+                git("worktree", "add", "-b", s["branch"], str(wd), start)
             # A dependency whose pull request is still open is not in the base yet: stack on it.
             for d in r.deps(a.name):
                 db = settings(r.spec(d))
@@ -850,6 +888,10 @@ def cmd_land(a):
     print(f"\n{name} landed on {s['branch'] if s['land'] == 'pr' else s['base']}.")
     if ready:
         print("now ready:\n  " + "\n  ".join(f"{n}  {r.spec(n).title}" for n in ready))
+    held = [n for n in r.beads() if name in r.deps(n) and r.state(n) == "waiting" and not r.done_for(n, name)
+            and r.landed(name)]
+    if held and url:
+        print(f"waiting for {url} to merge: " + ", ".join(held) + f"  (then `{REL}/bh status`)")
     if leftovers(reason):
         print(f"it left work behind: `{REL}/bh scout` lists it")
     scope = [n for n in r.beads() if r.spec(n).epic == spec.epic]
@@ -986,6 +1028,16 @@ def cmd_doctor(a):
             problems.append(f"{tool} is not on PATH")
     if not (HERE / "worker.md").exists():
         problems.append(f"{REL}/worker.md is missing")
+    # `bd init` without --skip-hooks points the repository's shared
+    # core.hooksPath at its own hooks, which turns off the project's hooks in
+    # every worktree. Catch it, and a hooks path that does not exist.
+    hooks = git("config", "--get", "core.hooksPath", check=False)
+    if hooks:
+        hp = pathlib.Path(hooks) if os.path.isabs(hooks) else ROOT / hooks
+        if ".beads" in hp.parts or not hp.is_dir():
+            problems.append(f"core.hooksPath is {hooks}, which " + ("is beads' own hooks directory" if ".beads" in hp.parts
+                            else "does not exist") + ": the project's git hooks do not run in any worktree. "
+                            "Set it back (for example `git config core.hooksPath .githooks`) and init beads with --skip-hooks.")
     sp, ids = specs(), load_ids()
     needs_gh = CFG["git"]["land"] == "pr" or CFG["git"]["pr"] or any(
         e.get("land") == "pr" or e.get("pr") for e in CFG["epic"].values()) or any(s.one("land") == "pr" for s in sp.values())

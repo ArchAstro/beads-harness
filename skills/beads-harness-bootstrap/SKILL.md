@@ -46,12 +46,19 @@ Run from the project root.
    `GIT_TERMINAL_PROMPT=0` and `GOPRIVATE` for private modules.
 2. Make sure the project is a git repo with a first commit
    (`git init -b main` if needed). The harness commits per bead.
-3. `BD_NON_INTERACTIVE=1 bd init --prefix <2-3 letters> --non-interactive`.
+3. `BD_NON_INTERACTIVE=1 bd init --prefix <2-3 letters> --non-interactive --skip-hooks --skip-agents`.
+   Without `--skip-hooks`, `bd init` sets `core.hooksPath` in the shared
+   `.git/config` to its own hooks directory, which silently turns off the
+   project's own hooks in every worktree of the repository (a repo that uses
+   `core.hooksPath = .githooks` loses its pre-commit checks). Check
+   `git config --get core.hooksPath` before and after; if it changed, set it
+   back.
    When the project checkout is itself a git worktree, `bd` would use the
    main checkout's database: first `export BEADS_DIR="$PWD/.beads"`, put the
    same line in `harness/env.sh`, and set `beads_dir = ".beads"` in
    `harness/config.toml`.
-4. Undo `bd init`'s side effects that the harness does not want:
+4. Undo `bd init`'s side effects that the harness does not want (with the
+   flags above most of these do not happen; check `git status`):
    - It writes agent instruction files (`AGENTS.md`, a beads block in
      `CLAUDE.md`) and `.codex/`, `.cursor/`, `.agents/`. Keep the
      `CLAUDE.md` block if the team uses bd elsewhere; delete `.codex/`,

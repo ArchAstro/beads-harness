@@ -96,6 +96,7 @@ What you do when a command refuses:
 | It says | Do |
 | --- | --- |
 | `waits for: X` | X is closed but not landed, or still open. Land X first. |
+| `waits for: X (pull request open, waits for its merge: URL)` | `after = "merge"`: get URL reviewed and merged, then `bh status`. |
 | `is in_progress` on `land` | The worker has not closed it. Wait for its report, or `land NAME --close "<report>"` if you finished it yourself. |
 | `outside NAME's paths: F` | Accept the file with `land NAME --also F`, or move the change to the bead that owns it. |
 | `verify failed` / `gate failed` | Send the output to the worker. Never weaken the command. |
@@ -120,6 +121,7 @@ this before starting workers; do not decide it bead by bead in prose.
 | "do it on a feature branch" | `[git]` `base = "feature/x"` (created on first use), `land = "push"` |
 | "one PR at the end, a commit per bead" | `[git]` `base = "feature/x"`, `land = "push"`, `pr = true`, `into = "main"`; at the end `harness/bh ship` |
 | "each bead needs its own PR" | `[git]` `land = "pr"` (PRs go against `base`) |
+| "each bead a PR, and don't start the next until it merges" | `[git]` `land = "pr"`, `after = "merge"` |
 | "only this bead needs a PR" | In that spec, under `Deps:`: `Land: pr` |
 | "this bead goes against release-2" | In that spec: `Base: release-2` |
 | "this epic works on feature/y and just pushes" | `[epic.y]` `base = "feature/y"`, `from = "main"`, `land = "push"`; each of its specs gets `Epic: y` |
@@ -162,6 +164,7 @@ All keys:
 | `[git] base` | branch, `""` | Branch beads work against. `""` is the branch checked out now. |
 | `[git] land` | `commit`, `push`, `pr` | Commit on base; commit and push base; or push the bead's branch and open a pull request against base. |
 | `[git] isolation` | `auto`, `shared`, `worktree` | `shared`: all workers in this checkout. `worktree`: a worktree and branch per bead under `.worktrees/`. `auto`: shared unless the bead lands as a pull request or its base is not checked out here. |
+| `[git] after` | `land`, `merge` | When a bead counts as done for its dependents: once landed, or (for a pull request) once merged. Also an `After:` spec header. |
 | `[git] pr`, `into`, `draft` | bool, branch, bool | `bh ship` opens one pull request from base into `into` (default: the remote's default branch). Not a draft unless `draft = true`. |
 | `[git] remote`, `branch`, `trailer` | | Remote name; bead branch name (`bead/{name}`); last line of each commit. |
 | `[epic.<name>]` | `base`, `from`, `land`, `pr`, `into`, `isolation` | The same keys for specs with `Epic: <name>`. `from`: what a new base branch is cut from. |
@@ -177,7 +180,7 @@ Spec headers (the lines under the `# title`, before the first blank line):
 | `Owns:` | Paths the bead may change, in backticks. A trailing `/` owns the directory. |
 | `Deps:` | Spec names it waits for, or `none`. |
 | `Verify:` | A command `bh land` re-runs. One per line; repeat the header for more. |
-| `Epic:`, `Base:`, `Land:`, `Isolation:`, `Priority:` | Per-bead overrides. |
+| `Epic:`, `Base:`, `Land:`, `Isolation:`, `After:`, `Priority:` | Per-bead overrides. |
 
 Things to know:
 
@@ -185,7 +188,9 @@ Things to know:
    dependency lands as a pull request, and the dependent is stacked on its
    branch). `harness/bh doctor` reports the mismatch.
 2. With `land = "pr"`, a bead has landed when its pull request is open, not
-   when it is merged. Dependents start on top of its branch.
+   when it is merged. Dependents start on top of its branch, unless
+   `after = "merge"`: then they wait until the pull request merges, and
+   `bh status` shows each one waiting with the pull request it waits for.
 3. In a worktree, the worker commits on its own branch; in a shared
    checkout it never commits. `harness/bh start` writes the right rule into
    the worker prompt, so always start workers from its output.
