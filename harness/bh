@@ -840,7 +840,13 @@ def cmd_land(a):
             git("commit", "-q", *msg, "--", *real, *([REL] if not git_ok("check-ignore", "-q", REL) else []))
             print(git("log", "--oneline", "-1"))
     else:
-        git("add", "-A", cwd=wd)
+        # Only the bead's own paths: files a Verify: run wrote elsewhere in the
+        # worktree (build output, generated docs) stay out of the commit.
+        stage(paths, wd)
+        stray = [l[3:] for l in run(["git", "status", "--porcelain"], cwd=wd, env=ENV).stdout.splitlines()
+                 if l[:2] != "  " and not spec.owned(l[3:].strip('"')) and l[3:] not in a.also]
+        if stray:
+            print("left out of the commit (outside the bead's paths): " + ", ".join(stray[:10]), file=sys.stderr)
         if not git_ok("diff", "--cached", "--quiet", cwd=wd):
             git("commit", "-q", *msg, cwd=wd)
         if s["land"] == "pr":
